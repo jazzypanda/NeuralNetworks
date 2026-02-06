@@ -7,7 +7,6 @@ import sys
 import json
 from itertools import cycle
 import pyperclip
-from streamlit_plotly_events import plotly_events
 import numpy as np
 import textwrap
 
@@ -22,8 +21,36 @@ from src import config
 st.set_page_config(
     page_title="Neural Networks Research Clustering",
     page_icon="🧠",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
+
+# Custom CSS for compact buttons and color pickers
+st.markdown("""
+<style>
+    div.stButton > button:first-child {
+        padding: 0.25rem 0.5rem;
+        min-height: 2rem;
+        width: 100%;
+    }
+    div[data-testid="stSidebar"] hr {
+        margin: 1rem 0;
+    }
+    /* Compact Color Picker */
+    div[data-testid="stColorPicker"] {
+        padding: 0;
+        margin-bottom: 5px;
+        display: flex;
+        justify-content: center;
+    }
+    div[data-testid="stColorPicker"] > div {
+        padding: 0;
+    }
+    div[data-testid="stColorPicker"] label {
+        display: none;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 # Load Data
 @st.cache_data
@@ -38,31 +65,42 @@ def load_data():
         with open(config.TOPICS_PATH, 'r') as f:
             topics = json.load(f)
 
-    # Preprocessing for display
-    # Join list columns for cleaner display
-    if 'authors' in df.columns:
-        df['authors_str'] = df['authors'].apply(lambda x: ", ".join(x) if isinstance(x, list) else str(x))
-    else:
-        df['authors_str'] = ""
+    # Preprocessing
+    for col in ['authors', 'keywords']:
+        if col in df.columns:
+            df[f'{col}_str'] = df[col].apply(lambda x: ", ".join(x) if isinstance(x, list) else str(x))
+        else:
+            df[f'{col}_str'] = ""
         
-    if 'keywords' in df.columns:
-        df['keywords_str'] = df['keywords'].apply(lambda x: ", ".join(x) if isinstance(x, list) else str(x))
-    else:
-        df['keywords_str'] = ""
-        
-    # Truncate abstract for hover
     df['abstract_short'] = df['abstract'].apply(lambda x: x[:200] + "..." if isinstance(x, str) and len(x) > 200 else x)
     
-    # Map topics to dataframe
+    # Map topics
     df['topic_name'] = df['cluster'].apply(lambda c: topics.get(str(c), {}).get('theme name', f'Cluster {c}'))
     df['topic_desc'] = df['cluster'].apply(lambda c: topics.get(str(c), {}).get('theme description', ''))
 
     return df, topics
 
-def main():
-    st.title("🧠 Neural Networks Research Landscape (2024-2025)")
-    st.markdown("Interactive visualization of research papers clustered by semantic similarity of their abstracts.")
+# --- Callbacks ---
+def toggle_cluster(c_id):
+    if c_id in st.session_state.selected_clusters:
+        st.session_state.selected_clusters.remove(c_id)
+    else:
+        st.session_state.selected_clusters.append(c_id)
 
+def select_all_clusters(all_ids):
+    st.session_state.selected_clusters = list(all_ids)
+
+def deselect_all_clusters():
+    st.session_state.selected_clusters = []
+
+def update_topic_color(topic_name, picker_key):
+    """Callback to update custom color from picker."""
+    new_color = st.session_state[picker_key]
+    st.session_state.custom_colors[topic_name] = new_color
+
+def main():
+    st.title("🧠 Neural Networks Research Landscape")
+    
     df, topics = load_data()
 
     if df is None:
@@ -70,29 +108,92 @@ def main():
         st.code("python scripts/run_pipeline.py", language="bash")
         return
 
-    # Sidebar
-    st.sidebar.header("Filters")
-    
-    # Copy to clipboard option
-    enable_copy = st.sidebar.checkbox("Enable copy title to clipboard", value=False, help="Clicking a point will copy the paper title to your clipboard.")
-
-    # Search
-    search_query = st.sidebar.text_input("Search (Title/Abstract/Keywords)")
-    
-    # Cluster Filter
-    # Create a mapping for display
-    cluster_display_map = {c: f"{c}: {topics.get(str(c), {}).get('theme name', 'Unknown')}" for c in sorted(df['cluster'].unique())}
+    # --- Global Setup ---
     all_clusters = sorted(df['cluster'].unique())
+    unique_topics = sorted(df['topic_name'].unique())
     
-    selected_clusters = st.sidebar.multiselect(
-        "Select Clusters", 
-        all_clusters, 
-        default=all_clusters,
-        format_func=lambda x: cluster_display_map[x]
-    )
+    # Initialize Session State
+    if 'selected_clusters' not in st.session_state:
+        st.session_state.selected_clusters = list(all_clusters)
     
-    # Filtering Logic
-    filtered_df = df[df['cluster'].isin(selected_clusters)]
+    if 'custom_colors' not in st.session_state:
+        st.session_state.custom_colors = {}
+        
+    # Generate Base Colors
+    palette = cycle(pcolors.qualitative.Alphabet) 
+    base_color_map = {topic: next(palette) for topic in unique_topics}
+    
+    # Merge with Custom Colors
+    final_topic_color_map = base_color_map.copy()
+    final_topic_color_map.update(st.session_state.custom_colors)
+    
+    # --- Sidebar ---
+    with st.sidebar:
+        st.header("🔍 Filters")
+        
+        search_query = st.text_input("Search Papers", placeholder="Title, Abstract, Keywords...")
+        st.divider()
+
+        st.subheader("Clusters")
+        
+        # Control Buttons
+        col_ctrl1, col_ctrl2 = st.columns(2)
+        with col_ctrl1:
+            st.button("Select All", on_click=select_all_clusters, args=(all_clusters,), use_container_width=True)
+        with col_ctrl2:
+            st.button("Clear", on_click=deselect_all_clusters, use_container_width=True)
+        
+        st.caption("Click number to toggle. Click color bar to change.")
+
+        # Grid Layout
+        columns_per_row = 4
+        cols = st.columns(columns_per_row)
+        
+        for i, c_id in enumerate(all_clusters):
+            col = cols[i % columns_per_row]
+            
+            # Data
+            t_info = topics.get(str(c_id), {})
+            t_name = t_info.get('theme name', f'Cluster {c_id}')
+            t_desc = t_info.get('theme description', 'No description.')
+            
+            # Tooltip
+            tooltip = f"Cluster {c_id}\nTopic: {t_name}\n\n{t_desc}"
+            
+            current_color = final_topic_color_map.get(t_name, "#888888")
+            is_selected = c_id in st.session_state.selected_clusters
+            
+            with col:
+                # 1. Color Picker
+                picker_key = f"cp_{c_id}"
+                st.color_picker(
+                    "Pick Color", 
+                    value=current_color, 
+                    key=picker_key, 
+                    on_change=update_topic_color, 
+                    args=(t_name, picker_key)
+                )
+                
+                # 2. Toggle Button
+                label = f"✅ {c_id}" if is_selected else f"{c_id}"
+                st.button(
+                    label, 
+                    key=f"btn_cluster_{c_id}", 
+                    help=tooltip, 
+                    on_click=toggle_cluster, 
+                    args=(c_id,),
+                    use_container_width=True
+                )
+
+        st.divider()
+        enable_copy = st.checkbox("Enable Copy to Clipboard", value=False, help="Clicking a paper in the plot will copy its title.")
+        
+        st.markdown("---")
+        st.caption(f"**Total Papers:** {len(df)}")
+        st.caption(f"**Selected:** {len(st.session_state.selected_clusters)} clusters")
+
+    # --- Filtering Logic ---
+    filtered_df = df[df['cluster'].isin(st.session_state.selected_clusters)]
     
     if search_query:
         query = search_query.lower()
@@ -102,35 +203,38 @@ def main():
             filtered_df['keywords_str'].str.lower().str.contains(query)
         ]
 
-    st.sidebar.markdown(f"**Showing {len(filtered_df)} papers**")
+    # --- Main Content ---
     
-    # Topic Details in Sidebar (Collapsible)
-    if not filtered_df.empty:
-        st.sidebar.markdown("---")
-        with st.sidebar.expander("📖 Topic Insights", expanded=False):
-            for c in selected_clusters:
-                t_info = topics.get(str(c), {})
-                st.markdown(f"### {t_info.get('theme name', f'Cluster {c}')}")
-                st.caption(t_info.get('theme description', ''))
-                st.divider()
-
-    # View Switcher
-    view_mode = st.radio("Display Mode", ["Scatter Map", "3D Scatter Map", "Topic Distribution"], horizontal=True, label_visibility="collapsed")
+    view_mode = st.radio(
+        "Display Mode", 
+        ["Scatter Map (2D)", "Immersive Map (3D)", "Topic Distribution"], 
+        horizontal=True, 
+        label_visibility="hidden"
+    )
 
     # Dialog for Paper Details
     @st.dialog("📄 Paper Details")
     def show_paper_details(row, title_prefix=""):
-        st.header(f"{title_prefix}{row['title']}")
-        st.caption(f"**Date:** {row['publish_date']} | **Topic:** {row['topic_name']}")
+        st.subheader(f"{title_prefix}{row['title']}")
         
-        st.markdown("#### Abstract")
+        # Topic with Color
+        t_color = final_topic_color_map.get(row['topic_name'], 'black')
+        st.markdown(
+            f"🏷️ <span style='color:{t_color}; font-weight:bold; font-size:1.1em'>{row['topic_name']}</span>", 
+            unsafe_allow_html=True
+        )
+        st.caption(f"📅 {row['publish_date']}")
+        
+        st.markdown("**Abstract**")
         st.write(row['abstract'])
         
-        st.markdown("#### Authors")
-        st.write(row['authors_str'])
-        
-        st.markdown("#### Keywords")
-        st.write(row['keywords_str'])
+        if row['authors_str']:
+            st.markdown("**Authors**")
+            st.caption(row['authors_str'])
+            
+        if row['keywords_str']:
+            st.markdown("**Keywords**")
+            st.caption(row['keywords_str'])
 
     def handle_click(row, title_prefix=""):
         if enable_copy:
@@ -138,194 +242,137 @@ def main():
                 pyperclip.copy(row['title'])
                 st.toast(f"Copied: {row['title']}", icon="📋")
             except Exception as e:
-                # Fallback or silent fail if clipboard is unavailable (e.g. server-side)
-                st.toast(f"Clipboard error: {e}", icon="⚠️")
+                st.toast(f"Clipboard unavailable: {e}", icon="⚠️")
         show_paper_details(row, title_prefix)
 
-    if not filtered_df.empty:
-        # Reset index to ensure we can map back correctly from Plotly selection
-        plot_df = filtered_df.reset_index(drop=False).rename(columns={'index': 'original_index'})
-        
-        # Generate Consistent Color Map
-        unique_topics = sorted(plot_df['topic_name'].unique())
-        palette = cycle(pcolors.qualitative.Alphabet)
-        topic_color_map = {topic: next(palette) for topic in unique_topics}
-        
-        # Reverse map to find cluster ID from topic name (for centroid lookup)
-        # Assuming 1-to-1 mapping mostly valid for display
-        topic_to_cluster = {}
-        for c, t_info in topics.items():
-            topic_to_cluster[t_info.get('theme name')] = c
+    if filtered_df.empty:
+        st.warning("No papers match your current filters. Try selecting more clusters or clearing the search.")
+        return
 
-        common_scatter_props = dict(
-            color='topic_name',
-            color_discrete_map=topic_color_map,
-            hover_name='title',
-            custom_data=['original_index'],
-            title="Semantic Cluster Map",
-            height=750,
-            template="plotly_white",
+    # --- Visualization ---
+    
+    common_scatter_props = dict(
+        color='topic_name',
+        color_discrete_map=final_topic_color_map, 
+        hover_name='title',
+        custom_data=['index'], 
+        title=None,
+        height=700,
+        template="plotly_white",
+    )
+    
+    plot_df = filtered_df.copy()
+    plot_df['original_index'] = plot_df.index
+    common_scatter_props['custom_data'] = ['original_index']
+
+    if view_mode == "Scatter Map (2D)":
+        st.caption("Double-click to reset zoom. Select points to view details.")
+        fig = px.scatter(
+            plot_df,
+            x='x',
+            y='y',
+            hover_data={'topic_name': True, 'x': False, 'y': False, 'original_index': False},
+            **common_scatter_props
         )
         
-        hover_data_config = {
-            'topic_name': True,
-            'topic_desc': False,
-            'authors_str': False,
-            'keywords_str': False,
-            'abstract_short': False,
-            'original_index': True
-        }
+        # Fix Opacity Issue & Highlight Strategy:
+        # Plotly does NOT support changing 'symbol' (shape) for selected points.
+        # Strategy:
+        # 1. Unselected: Opacity 0.6 (Visible but slightly dimmed to show context).
+        # 2. Selected: Opacity 1.0 + Size Increase (8->12). 
+        # 3. Color: Retain original cluster color (do not overwrite in 'selected').
+        fig.update_traces(
+            marker=dict(size=8, opacity=0.8), # Base state
+            unselected=dict(marker=dict(opacity=0.6)), # Context state
+            selected=dict(marker=dict(opacity=1.0, size=12)) # Highlight state (Color inherits from trace)
+        )
+        
+        fig.update_layout(
+            showlegend=False, 
+            margin=dict(l=0, r=0, t=0, b=0),
+            clickmode='event+select' # Ensure clicking empty space clears selection
+        )
+        
+        selection = st.plotly_chart(fig, use_container_width=True, on_select="rerun", selection_mode="points")
+        
+        if selection and selection['selection']['points']:
+            point_data = selection['selection']['points'][0]
+            original_idx = point_data['customdata'][0]
+            handle_click(df.loc[original_idx])
 
-        if view_mode == "Scatter Map":
-            # --- Scatter Plot ---
-            hover_data_2d = hover_data_config.copy()
-            hover_data_2d.update({'x': False, 'y': False})
-            
-            fig = px.scatter(
+    elif view_mode == "Immersive Map (3D)":
+        if 'x_3d' in plot_df.columns:
+            st.caption("Drag to rotate. Scroll to zoom.")
+            fig = px.scatter_3d(
                 plot_df,
-                x='x',
-                y='y',
-                hover_data=hover_data_2d,
+                x='x_3d',
+                y='y_3d',
+                z='z_3d',
+                hover_data={'topic_name': True, 'x_3d': False, 'y_3d': False, 'z_3d': False, 'original_index': False},
                 **common_scatter_props
             )
-            
-            fig.update_traces(
-                marker=dict(size=8, opacity=0.7),
-                unselected=dict(marker=dict(opacity=0.7)) 
-            )
-            fig.update_layout(showlegend=False)
-            
-            selection = st.plotly_chart(fig, use_container_width=True, on_select="rerun", selection_mode="points")
-
-            if selection and selection['selection']['points']:
-                point_data = selection['selection']['points'][0]
-                original_idx = point_data['customdata'][0]
-                selected_row = df.loc[original_idx]
-                handle_click(selected_row)
-
-        elif view_mode == "3D Scatter Map":
-             # --- 3D Scatter Plot ---
-            if 'x_3d' in plot_df.columns:
-                hover_data_3d = hover_data_config.copy()
-                hover_data_3d.update({'x_3d': False, 'y_3d': False, 'z_3d': False})
-
-                fig = px.scatter_3d(
-                    plot_df,
-                    x='x_3d',
-                    y='y_3d',
-                    z='z_3d',
-                    hover_data=hover_data_3d,
-                    **common_scatter_props
-                )
-                
-                fig.update_traces(marker=dict(size=4, opacity=0.7, line=dict(width=0)))
-                fig.update_layout(
-                    showlegend=False,
-                    scene=dict(
-                        xaxis=dict(showspikes=False),
-                        yaxis=dict(showspikes=False),
-                        zaxis=dict(showspikes=False),
-                    ),
-                    margin=dict(l=0, r=0, b=0, t=40) # Maximize space
-                )
-
-                # Revert to st.plotly_chart to fix white screen issue.
-                # Streamlit's on_select support for 3D is limited, but we attempt it.
-                st.caption("ℹ️ 3D view is optimized for exploration. For precise selection and copying, the 2D Scatter Map is recommended.")
-                selection = st.plotly_chart(fig, use_container_width=True, on_select="rerun", selection_mode="points", height=750)
-                
-                if selection and selection['selection']['points']:
-                    # 3D selection mapping can be tricky with native Streamlit, but logic is similar if it captures the event
-                    try:
-                        point_data = selection['selection']['points'][0]
-                        # Plotly 3D traces might return different structure, but customdata logic usually holds
-                        if 'customdata' in point_data:
-                            original_idx = point_data['customdata'][0]
-                            selected_row = df.loc[original_idx]
-                            handle_click(selected_row)
-                    except Exception as e:
-                        # 3D selection often returns partial data or fails silently in Streamlit
-                        pass
-            else:
-                st.warning("3D coordinates not found. Please re-run the pipeline.")
-
-        else:
-            # --- Topic Distribution (Bar Chart) ---
-            st.markdown("### Topic Distribution")
-            
-            # Aggregate data
-            bar_data = plot_df.groupby('topic_name').agg(
-                count=('topic_name', 'size'),
-                topic_desc=('topic_desc', 'first')
-            ).reset_index().sort_values('count', ascending=True)
-            
-            # Wrap text for hover
-            bar_data['topic_desc_wrapped'] = bar_data['topic_desc'].apply(
-                lambda x: "<br>".join(textwrap.wrap(x, width=50)) if isinstance(x, str) else ""
-            )
-
-            # Create colored labels using HTML
-            bar_data['colored_label'] = bar_data['topic_name'].apply(
-                lambda t: f'<span style="color:{topic_color_map.get(t, "black")}">{t}</span>'
-            )
-            
-            fig_bar = px.bar(
-                bar_data,
-                x='count',
-                y='colored_label',
-                orientation='h',
-                title=None,
-                height=700,
-                template="plotly_white",
-                hover_data=['topic_desc_wrapped']
-            )
-            
-            fig_bar.update_layout(
-                yaxis=dict(title=None),
-                xaxis=dict(title="Paper Count"),
+            fig.update_traces(marker=dict(size=4, opacity=0.7, line=dict(width=0)))
+            fig.update_layout(
                 showlegend=False,
-                hoverlabel=dict(
-                    align="left",
-                    font_size=12
-                )
+                scene=dict(xaxis=dict(showspikes=False), yaxis=dict(showspikes=False), zaxis=dict(showspikes=False)),
+                margin=dict(l=0, r=0, t=0, b=0),
+                clickmode='event+select'
             )
-            fig_bar.update_traces(
-                marker_color='lightgray',
-                hovertemplate="<b>%{y}</b><br>Count: %{x}<br><br>%{customdata[0]}<extra></extra>"
-            )
+            st.plotly_chart(fig, use_container_width=True, height=700)
+        else:
+            st.warning("3D coordinates missing.")
+
+    else: # Topic Distribution
+        st.subheader("Topic Distribution")
+        
+        bar_data = plot_df.groupby('topic_name').agg(
+            count=('topic_name', 'size'),
+            topic_desc=('topic_desc', 'first')
+        ).reset_index().sort_values('count', ascending=True)
+
+        bar_data['colored_label'] = bar_data['topic_name'].apply(
+            lambda t: f'<span style="color:{final_topic_color_map.get(t, "black")}">{t}</span>'
+        )
+        
+        fig_bar = px.bar(
+            bar_data,
+            x='count',
+            y='colored_label',
+            orientation='h',
+            hover_data={'topic_desc': True, 'colored_label': False},
+            template="plotly_white",
+            height=700
+        )
+        
+        fig_bar.update_layout(
+            yaxis=dict(title=None),
+            xaxis=dict(title="Number of Papers"),
+            showlegend=False
+        )
+        fig_bar.update_traces(
+            marker_color='#e0e0e0',
+            # Apply same logic to bars if needed, though selection visual is different for bars
+            unselected=dict(marker=dict(opacity=1.0)), 
+            selected=dict(marker=dict(opacity=1.0, color='gray'))
+        )
+        
+        selection = st.plotly_chart(fig_bar, use_container_width=True, on_select="rerun", selection_mode="points")
+        
+        if selection and selection['selection']['points']:
+            point_index = selection['selection']['points'][0]['point_index']
+            topic_name = bar_data.iloc[point_index]['topic_name']
             
-            selection = st.plotly_chart(fig_bar, use_container_width=True, on_select="rerun", selection_mode="points")
+            topic_to_cluster = {topics[c]['theme name']: c for c in topics}
+            cluster_id_str = topic_to_cluster.get(topic_name)
             
-            if selection and selection['selection']['points']:
-                try:
-                    point_index = selection['selection']['points'][0]['point_index']
-                    topic_name = bar_data.iloc[point_index]['topic_name']
-                    
-                    # Find cluster ID for this topic
-                    cluster_id = topic_to_cluster.get(topic_name)
-                    
-                    if cluster_id:
-                        cluster_info = topics.get(str(cluster_id), {})
-                        centroid_idx = cluster_info.get('centroid_paper_index')
-                        
-                        if centroid_idx is not None:
-                            central_paper = df.loc[centroid_idx]
-                            handle_click(central_paper, title_prefix="[Cluster Center] ")
-                        else:
-                            st.toast(f"No centroid info found for cluster: {cluster_id}", icon="⚠️")
-                    else:
-                        st.toast(f"Could not map topic '{topic_name}' to a cluster ID.", icon="⚠️")
+            if cluster_id_str:
+                centroid_idx = topics.get(cluster_id_str, {}).get('centroid_paper_index')
+                if centroid_idx is not None:
+                    handle_click(df.loc[centroid_idx], title_prefix="[Cluster Representative] ")
 
-                except Exception as e:
-                    st.toast(f"Error displaying details: {str(e)}", icon="❌")
-
-    else:
-        st.info("No papers match your filters.")
-
-    # Data Table (Collapsible)
-    with st.expander("📄 Detailed Paper List"):
+    with st.expander("📄 View Filtered Papers List", expanded=False):
         st.dataframe(
-            filtered_df[['title', 'publish_date', 'topic_name', 'authors_str', 'keywords_str']],
+            filtered_df[['title', 'publish_date', 'topic_name', 'authors_str']],
             use_container_width=True,
             hide_index=True
         )
