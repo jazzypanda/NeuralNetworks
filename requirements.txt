@@ -1,0 +1,9 @@
+dashscope
+scikit-learn
+umap-learn
+pandas
+plotly
+streamlit
+numpy
+tqdm
+pyperclip
