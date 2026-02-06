@@ -44,7 +44,7 @@
 ## 3. 目录结构
 
 ```text
-research_clustering/
+.
 ├── data/
 │   ├── raw/                  # 原始数据
 │   └── processed/            # 处理后产物
@@ -60,7 +60,8 @@ research_clustering/
 │   ├── embedding.py          # Embedding API 封装
 │   ├── processing.py         # 聚类与 UMAP 逻辑
 │   └── topic_extraction.py   # LLM 交互与中心点计算
-└── requirements.txt          # 项目依赖
+├── requirements.txt          # 项目依赖
+└── README.md                 # 项目说明文档
 ```
 
 ## 4. 技术栈
