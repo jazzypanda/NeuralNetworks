@@ -9,7 +9,7 @@ PROCESSED_DATA_DIR = DATA_DIR / "processed"
 EMBEDDINGS_PATH = PROCESSED_DATA_DIR / "embeddings.pkl"
 CLUSTERED_DATA_PATH = PROCESSED_DATA_DIR / "clustered_data.pkl"
 TOPICS_PATH = PROCESSED_DATA_DIR / "topics.json"
-PROMPT_TEMPLATE_PATH = BASE_DIR / "archive" / "experiments" / "extract_prompt.txt"
+PROMPT_TEMPLATE_PATH = BASE_DIR / "resources" / "prompts" / "topic_extraction.txt"
 
 # Model Config
 EMBEDDING_MODEL = "text-embedding-v4"
